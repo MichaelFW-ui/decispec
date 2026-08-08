@@ -31,8 +31,8 @@ Decision 保存源码证据、候选方案、论证、最强反论证、风险�
 ## 安装
 
 需要 Python 3.11+、已经 `specify init` 的项目，以及 Spec Kit 0.13.3+。
-如果你还没有使用过 Spec Kit，先阅读下一节的完整初始化流程。开发阶段从本仓库
-本地安装两个组件：
+首次使用 Spec Kit 时，可先阅读下一节的完整初始化流程。开发阶段从本仓库本地
+安装两个组件：
 
 ```bash
 specify extension add --dev /absolute/path/to/decispec
@@ -54,7 +54,7 @@ Extension 安装命令、配置目录和 hook 模型以
 
 ## 第一次使用 Spec Kit：从空白到第一个 feature
 
-这一节面向从未使用过 Spec Kit 的开发者。已经熟悉 Spec Kit 的读者可以直接跳到
+这一节说明 Spec Kit 的安装、命令入口和首个 feature 流程。简要命令参考见
 [使用流程](#使用流程)。
 
 ### 1. 先理解 CLI 与 Agent 命令的区别
@@ -71,7 +71,7 @@ shell 里寻找一个名为 `speckit.specify` 的可执行文件。
 
 不同 Agent 会把同一个逻辑命令渲染成不同语法：
 
-| 本文中的逻辑命令 | Codex skills | 常见 slash-command 集成 |
+| 逻辑命令 | Codex skills | 常见 slash-command 集成 |
 |------------------|--------------|--------------------------|
 | `speckit.specify` | `$speckit-specify` | `/speckit.specify` |
 | `speckit.plan` | `$speckit-plan` | `/speckit.plan` |
@@ -111,8 +111,7 @@ specify init --here --force --integration codex
 
 `--integration codex` 告诉 Spec Kit 把工作流安装为 Codex skills。使用其他 Agent
 时替换成它的 integration key，例如 `claude`、`gemini` 或 `copilot`。`--force`
-在这里表示允许 Spec Kit 向非空目录合入自己的基础文件；执行前仍应确认工作区中
-的重要改动已经保存。
+表示允许 Spec Kit 向非空目录合入基础文件。执行前应先保存工作区中的重要改动。
 
 初始化后通常会看到：
 
@@ -125,8 +124,8 @@ specify init --here --force --integration codex
 .agents/skills/    # Codex integration 生成的 skills
 ```
 
-这些是工作流基础设施，不是你的 feature 文档。Feature artifact 会在第一次执行
-`speckit.specify` 后出现在 `specs/<feature>/`。
+这些目录属于工作流基础设施，不属于 feature 文档。Feature artifact 会在第一次
+执行 `speckit.specify` 后出现在 `specs/<feature>/`。
 
 ### 4. 安装本插件的 Extension 与 Preset
 
@@ -170,8 +169,8 @@ git commit -m "chore: initialize Spec Kit decision workflow"
 git rev-parse HEAD
 ```
 
-草稿期可以暂时写 `WORKTREE`，但 strict audit 会把它视为 warning。不要为了拿到
-revision 而把尚未检查的业务改动混入 baseline commit；正常 review 后再提交。
+草稿期可以暂时写 `WORKTREE`，但 strict audit 会把它视为 warning。Baseline
+commit 只应包含已经检查的改动，不能为了取得 revision 混入其他业务修改。
 
 ### 6. 一次完整的 feature 工作流
 
@@ -303,21 +302,20 @@ specs/001-batch-operations/
 - implementation reconciliation 没有 unresolved stale/contradicted/missing；
 - `audit --strict` 返回 0，项目测试通过。
 
-Spec Kit 不会替你决定何时 commit、merge 或发布；这些仍由项目自己的 Git/CI
-流程负责。
+Commit、merge 和发布仍由项目自己的 Git/CI 流程负责。
 
 ## 从 OpenSpec 迁移
 
-你把这里的 `spec.md` 称为 Proposal 是完全自然的：[OpenSpec 的 change 目录](https://github.com/Fission-AI/OpenSpec)
-本来就有显式的 `proposal.md`。本项目继续在概念层使用 **Proposal** 这个词，但
-在磁盘上遵守 Spec Kit 的 `spec.md` contract。
+[OpenSpec 的 change 目录](https://github.com/Fission-AI/OpenSpec)使用显式的
+`proposal.md`。Decispec 沿用 **Proposal** 这一概念，但磁盘结构遵守 Spec Kit 的
+`spec.md` contract。
 
 ### 概念映射
 
 | OpenSpec 概念/artifact | 本项目中的对应物 | 关键差异 |
 |------------------------|------------------|----------|
 | `openspec/changes/<change>/proposal.md` | `specs/<feature>/spec.md` | 文件名不同，职责仍是提出本次 change |
-| `design.md` | 多个 `decisions/D-NNN-*.md` + `plan.md` | 不再把所有设计理由堆在一个文件；一决策一案卷 |
+| `design.md` | 多个 `decisions/D-NNN-*.md` + `plan.md` | 每个决策有独立案卷，实施步骤留在 Plan |
 | change-local delta specs | `spec.md` 中的需求与验收场景 | Spec Kit 第一版流程没有相同的 delta merge 语义 |
 | `tasks.md` | `tasks.md` | 本项目额外要求技术 task 回链 Decision |
 | `/opsx:apply` 或旧 apply 流程 | `/speckit.implement` | 实现前增加 Plan、Decision audit 和 Challenge gate |
@@ -331,11 +329,11 @@ action-based workflow（例如 `/opsx:new`、`/opsx:continue`、`/opsx:ff`、
 
 ### 最重要的思维变化
 
-#### Proposal 仍然是入口，但不再承担所有 Why
+#### Proposal 是入口，Decision 保存 Why
 
-OpenSpec 项目常把“为什么改”和部分设计解释放在 `proposal.md`/`design.md`。这里的
-`spec.md` 仍然提出 change，但每个依赖现有系统的技术判断会跳转到独立 Decision。
-Proposal 应当像目录和结论摘要，而不是完整辩论记录。
+OpenSpec 项目常把“为什么改”和部分设计解释放在 `proposal.md`/`design.md`。
+Decispec 的 `spec.md` 仍然提出 change，但每个依赖现有系统的技术判断会跳转到
+独立 Decision。Proposal 只保留结论和索引，不承载完整辩论记录。
 
 #### `design.md` 被拆成 Decision 与 Plan
 
@@ -345,7 +343,7 @@ Proposal 应当像目录和结论摘要，而不是完整辩论记录。
 这避免一个大 `design.md` 同时混合架构判断、实现步骤、偶然探索和已经被否决的
 方案。
 
-#### 不再通过“重新生成 design”翻案
+#### Challenge 负责翻案
 
 旧方案如果已经 accepted，新 session 必须读取原 Decision。要改变选择，创建
 Challenge，逐条回应原 `R-*`，并在成功时建立 replacement/supersede 关系。历史
@@ -361,16 +359,16 @@ artifact 由 Git 保存；只有跨 feature 长期有效的架构约束，才从
 
 ### 推荐迁移步骤
 
-1. 不要批量转换全部 OpenSpec archive。把它保留为只读历史，按需检索。
+1. OpenSpec archive 可保留为只读历史，无需批量转换。
 2. 在同一代码仓库执行 `specify init --here --force --integration <agent>`，再安装本
    Extension 与 Preset。
 3. 对正在进行的 change 执行 `/speckit.specify`，以原 `proposal.md`、delta specs
    和已确认需求为输入，生成新的 `spec.md`。
-4. 阅读原 `design.md`，按“一个可独立推翻的问题一个文件”拆出 D-*。不要直接把旧
-   结论标成 `observed`；必须在当前 Git revision 重新读取源码证据。
+4. 阅读原 `design.md`，按“一个可独立推翻的问题一个文件”拆出 D-*。旧结论不能
+   直接标成 `observed`；源码证据需要在当前 Git revision 重新读取。
 5. 把仍然有效的 rejected alternatives、风险和重审条件放入对应 Decision；把实现
    顺序和组件改动放入 `plan.md`。
-6. 重新生成 `tasks.md`，不要机械复制旧 task 状态。新 tasks 应反映 Decision
+6. 重新生成 `tasks.md`。旧 task 状态不宜机械复制，新 tasks 应反映 Decision
    verification 与 reconciliation。
 7. 对 OpenSpec 历史中反复约束多个 change 的决策，可人工整理为
    `docs/decisions/D-NNN-*.md`，并记录原始 artifact 来源。
