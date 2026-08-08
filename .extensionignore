@@ -1,0 +1,9 @@
+tests/
+examples/
+docs/
+preset/
+.github/
+.gitignore
+pyproject.toml
+__pycache__/
+*.pyc

@@ -1,0 +1,51 @@
+schema_version: "1.0"
+
+extension:
+  id: "decispec"
+  name: "Decispec"
+  version: "0.1.0"
+  description: "Evidence-backed decision records, challenges, reconciliation, and deterministic SDD traceability audits."
+  author: "Decispec contributors"
+  repository: "https://github.com/MichaelFW-ui/decispec"
+  license: "MIT"
+
+requires:
+  speckit_version: ">=0.13.3"
+  commands:
+    - "speckit.specify"
+    - "speckit.plan"
+
+provides:
+  commands:
+    - name: "speckit.decispec.decide"
+      file: "commands/decide.md"
+      description: "Investigate and record an evidence-backed technical decision"
+    - name: "speckit.decispec.challenge"
+      file: "commands/challenge.md"
+      description: "Challenge an accepted decision without silently relitigating it"
+    - name: "speckit.decispec.audit-decisions"
+      file: "commands/audit-decisions.md"
+      description: "Deterministically audit decision links, evidence, and lifecycle integrity"
+    - name: "speckit.decispec.reconcile-decisions"
+      file: "commands/reconcile-decisions.md"
+      description: "Reconcile implementation and current code with recorded decisions"
+
+hooks:
+  before_plan:
+    command: "speckit.decispec.audit-decisions"
+    priority: 5
+    optional: false
+    description: "Block planning when decision records are structurally invalid"
+  after_implement:
+    command: "speckit.decispec.reconcile-decisions"
+    priority: 10
+    optional: true
+    prompt: "Reconcile implementation and source evidence with accepted decisions?"
+    description: "Detect decision/code drift after implementation"
+
+tags:
+  - "architecture"
+  - "decisions"
+  - "evidence"
+  - "governance"
+  - "sdd"
