@@ -4,8 +4,10 @@ status: accepted
 scope:
   - examples/basic/src
 proposal: ../spec.md
+recon: ../recon.md
+recon_hash: sha256:87506c5a1fca808357e9ccd67224e02c7eac01b8d52e076661118c40f1c25635
 evidence_base: WORKTREE
-content_hash: sha256:901056c510e5bde9c16e8f462c413c27091cd270af74c4628585bff68c5e63f3
+content_hash: sha256:8c51c8444852a829e56ee8e80f887de8243da992a024bda878814daa2b58c3ed
 supersedes: []
 superseded_by: []
 depends_on: []
@@ -49,7 +51,32 @@ conclusion is inferred from E-001 rather than directly stated by the source.
 
 ## Constraints
 
-- C1. Every batch item must pass through current validation.
+### C-001 — Preserve per-command validation
+
+Origin: repository-invariant
+
+Strength: hard
+
+Evidence: E-001
+
+Constraint: Every batch item must pass through current validation before running.
+
+## Canonical Precedent
+
+Recon evidence: RE-001
+
+Closest existing implementation: `CommandExecutor.execute`
+
+Entry point: `CommandExecutor.execute(command)`
+
+End-to-end execution path: `execute -> validate -> command.run`
+
+Extension points inspected: composition through the public scalar `execute` method
+
+Semantics provided by this path: validation ordering and one dispatch owner
+
+Reuse assessment: extend `CommandExecutor` and compose scalar `execute`; do not
+bypass or replace the precedent
 
 ## Considered Options
 
@@ -80,6 +107,11 @@ Disadvantages:
 Evidence supporting: E-001
 
 Evidence against: none
+
+## New Surface Area
+
+None: the batch method extends the existing owner and calls the existing scalar
+path rather than introducing a second architectural surface.
 
 ## Rationale
 

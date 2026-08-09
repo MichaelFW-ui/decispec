@@ -4,6 +4,8 @@ status: draft
 scope:
   - path/or/component
 proposal: ../spec.md
+recon: ../recon.md
+recon_hash: pending
 evidence_base: WORKTREE
 content_hash: pending
 supersedes: []
@@ -49,7 +51,40 @@ as `inferred`; if evidence is unavailable, label it `assumed`.
 
 ## Constraints
 
-- C1. Constraint and its origin.
+### C-001 — Constraint title
+
+Origin: user-requirement | external-contract | constitution-policy | repository-invariant | accepted-decision | agent-proposed
+
+Strength: hard | soft
+
+Evidence: UR-XXX | EC-XXX | E-XXX | D-XXX | none
+
+Constraint:
+
+An `agent-proposed` constraint cannot be `hard`. A repository pattern is not a
+hard constraint unless evidence shows that it is an invariant whose violation
+would break existing behavior or a contract.
+
+## Canonical Precedent
+
+Recon evidence: RE-XXX
+
+Closest existing implementation:
+
+Entry point:
+
+End-to-end execution path:
+
+Extension points inspected:
+
+Semantics provided by this path:
+
+Reuse assessment:
+
+State whether the selected option reuses, extends, composes with, subclasses,
+reparents, configures, replaces, or bypasses the precedent. Treat
+"canonical" as an inferred conclusion supported by Recon evidence, not as an
+observation merely because one implementation was found.
 
 ## Considered Options
 
@@ -80,6 +115,27 @@ Disadvantages:
 Evidence supporting: E-XXX
 
 Evidence against: E-XXX
+
+## New Surface Area
+
+Use `None: <reason>` when the selected option adds no architectural surface.
+Otherwise create one block per new surface.
+
+### S-001 — Surface title
+
+Kind: manager | service | subsystem | component | pipeline | targeting-query | input | pickup | replication-network | other
+
+Existing path:
+
+Why extension is insufficient:
+
+Shared semantics:
+
+Divergent semantics:
+
+Drift prevention:
+
+Evidence: E-XXX | RE-XXX
 
 ## Rationale
 
@@ -119,11 +175,14 @@ Record why each non-selected option lost and what change could make it viable.
 ## Revisit Conditions
 
 - Re-open this decision if a concrete, observable condition occurs.
+- Re-open if implementation reveals a closer precedent, contradicting source
+  evidence, or an unrecorded semantic cost of bypassing an existing path.
 
 ## Verification
 
 - Evidence last read from the working tree on YYYY-MM-DD.
 - Verification that proves implementation conforms to this decision.
+- Verification that falsifies accidental bypass of preserved canonical semantics.
 
 <!--
 When accepting the record, compute the immutable body hash with:

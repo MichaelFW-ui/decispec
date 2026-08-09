@@ -24,9 +24,19 @@ from urllib.parse import unquote
 DECISION_ID = re.compile(r"^D-\d{3,}$")
 CHALLENGE_ID = re.compile(r"^C-\d{3,}$")
 EVIDENCE_HEADING = re.compile(r"^###\s+(E(?:C)?-\d{3,})\b[^\n]*$", re.MULTILINE)
+RECON_EVIDENCE_HEADING = re.compile(r"^###\s+(RE-\d{3,})\b[^\n]*$", re.MULTILINE)
 OPTION_HEADING = re.compile(r"^###\s+O-\d+\b[^\n]*$", re.MULTILINE)
 RATIONALE_HEADING = re.compile(r"^###\s+(R-\d+)\b[^\n]*$", re.MULTILINE)
+CONSTRAINT_HEADING = re.compile(r"^###\s+(C-\d{3,})\b[^\n]*$", re.MULTILINE)
+SURFACE_HEADING = re.compile(r"^###\s+(S-\d{3,})\b[^\n]*$", re.MULTILINE)
 DECISION_LINK = re.compile(r"\[(D-\d{3,})\]\(([^)]+)\)")
+TASK_LINE = re.compile(r"^\s*-\s*\[[ xX]\]\s+(T\d{3,})\b(.*)$", re.MULTILINE)
+NORMATIVE_IMPLEMENTATION = re.compile(
+    r"\bMUST\b|\bshall\b|\bdo not modify\b|\bindependent\s+(?:path|pipeline|trace|query|service)\b|"
+    r"必须|不得|禁止修改|只能",
+    re.IGNORECASE,
+)
+PROVENANCE_ID = re.compile(r"\b(?:UR|FR|EC|D)-\d{3,}\b")
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 FIELD = re.compile(
     r"^(Type|Path|Symbol|Lines|Revision|Claim|Evidence Status):\s*(.*?)\s*$",
@@ -42,9 +52,33 @@ DECISION_STATUSES = {
     "rejected",
 }
 CHALLENGE_STATUSES = {"open", "resolved"}
+CHALLENGE_STATUSES.add("investigating")
 CHALLENGE_OUTCOMES = {"pending", "upheld", "amended", "superseded", "withdrawn"}
 EVIDENCE_TYPES = {"observed", "inferred", "assumed"}
 EVIDENCE_STATUSES = {"verified", "stale", "contradicted", "missing"}
+RECON_STATUSES = {"draft", "ready", "stale"}
+RECON_APPLICABILITY = {"brownfield", "greenfield"}
+CONSTRAINT_ORIGINS = {
+    "user-requirement",
+    "external-contract",
+    "constitution-policy",
+    "repository-invariant",
+    "accepted-decision",
+    "agent-proposed",
+}
+CONSTRAINT_STRENGTHS = {"hard", "soft"}
+SURFACE_KINDS = {
+    "manager",
+    "service",
+    "subsystem",
+    "component",
+    "pipeline",
+    "targeting-query",
+    "input",
+    "pickup",
+    "replication-network",
+    "other",
+}
 PLAN_RELEVANT = {"accepted", "needs-review"}
 PROPOSAL_RELEVANT = {"proposed", "accepted", "needs-review", "superseded"}
 
@@ -53,7 +87,9 @@ DECISION_SECTIONS = (
     "Decision",
     "Existing-System Evidence",
     "Constraints",
+    "Canonical Precedent",
     "Considered Options",
+    "New Surface Area",
     "Rationale",
     "Strongest Counterargument",
     "Response",
@@ -72,6 +108,23 @@ CHALLENGE_SECTIONS = (
     "Strongest Defense of the Existing Decision",
     "Final Assessment",
     "Outcome",
+)
+INVESTIGATING_CHALLENGE_SECTIONS = (
+    "Challenge",
+    "Contradicting Evidence",
+    "Implementation Pause",
+)
+RECON_SECTIONS = (
+    "Scope",
+    "Evidence Register",
+    "Closest Existing Precedent",
+    "Candidate Canonical Vertical Slice",
+    "Existing Extension Points",
+    "Preserved Semantics",
+    "Bypass Cost",
+    "Unknowns",
+    "Search Coverage",
+    "Decision Handoff",
 )
 
 
@@ -209,6 +262,7 @@ class Auditor:
         self.findings: list[Finding] = []
         self.decisions: dict[str, Artifact] = {}
         self.challenges: dict[str, Artifact] = {}
+        self.recons: dict[Path, Artifact] = {}
         self.git = self._git_available()
 
     def _git_available(self) -> bool:
@@ -234,12 +288,15 @@ class Auditor:
     def discover(self) -> None:
         decision_paths: set[Path] = set()
         challenge_paths: set[Path] = set()
+        recon_paths: set[Path] = set()
         if self.scope:
             decision_paths.update(self.scope.glob("decisions/*.md"))
             challenge_paths.update(self.scope.glob("challenges/*.md"))
+            recon_paths.update(self.scope.glob("recon.md"))
         else:
             decision_paths.update(self.root.glob("specs/*/decisions/*.md"))
             challenge_paths.update(self.root.glob("specs/*/challenges/*.md"))
+            recon_paths.update(self.root.glob("specs/*/recon.md"))
         decision_paths.update(self.root.glob("docs/decisions/*.md"))
 
         for path in sorted(decision_paths):
@@ -254,6 +311,10 @@ class Auditor:
                 self.add("error", "duplicate-id", f"duplicate Challenge ID {artifact.id}", artifact)
             else:
                 self.challenges[artifact.id] = artifact
+        for path in sorted(recon_paths):
+            artifact = _read_artifact(path, "recon")
+            artifact.id = f"RECON:{path.parent.name}"
+            self.recons[path.parent.resolve()] = artifact
 
     def _validate_identity(self, artifact: Artifact, pattern: re.Pattern[str]) -> None:
         if not pattern.match(artifact.id):
@@ -273,8 +334,10 @@ class Auditor:
             if section not in artifact.sections:
                 self.add("error", "missing-section", f"missing section: {section}", artifact)
 
-    def _evidence_blocks(self, artifact: Artifact) -> Iterable[tuple[str, str]]:
-        matches = list(EVIDENCE_HEADING.finditer(artifact.body))
+    def _evidence_blocks(
+        self, artifact: Artifact, pattern: re.Pattern[str] = EVIDENCE_HEADING
+    ) -> Iterable[tuple[str, str]]:
+        matches = list(pattern.finditer(artifact.body))
         for index, match in enumerate(matches):
             end = matches[index + 1].start() if index + 1 < len(matches) else len(artifact.body)
             yield match.group(1), artifact.body[match.end() : end]
@@ -299,10 +362,26 @@ class Auditor:
         )
         return result.returncode == 0
 
-    def _validate_evidence(self, artifact: Artifact) -> None:
-        blocks = list(self._evidence_blocks(artifact))
+    def _git_output(self, *args: str) -> str | None:
+        result = subprocess.run(
+            ["git", "-C", str(self.root), *args],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def _validate_evidence(
+        self,
+        artifact: Artifact,
+        pattern: re.Pattern[str] = EVIDENCE_HEADING,
+        required_statuses: set[str] | None = None,
+    ) -> None:
+        blocks = list(self._evidence_blocks(artifact, pattern))
         status = str(artifact.metadata.get("status", "draft"))
-        if not blocks and status in {"proposed", "accepted", "needs-review", "superseded"}:
+        required = required_statuses or {"proposed", "accepted", "needs-review", "superseded"}
+        if not blocks and status in required:
             self.add("error", "missing-evidence", "non-draft record has no Evidence block", artifact)
             return
         seen: set[str] = set()
@@ -360,6 +439,16 @@ class Auditor:
                             f"{evidence_id} path is absent at revision {revision}: {relative}",
                             artifact,
                         )
+                    else:
+                        historical_blob = self._git_output("rev-parse", f"{revision}:{relative}")
+                        current_blob = self._git_output("hash-object", str(source))
+                        if historical_blob and current_blob and historical_blob != current_blob:
+                            self.add(
+                                "warning",
+                                "evidence-source-drift",
+                                f"{evidence_id} source changed since {revision}; re-read it before relying on the claim",
+                                artifact,
+                            )
             elif revision and not self.git and revision.upper() != "WORKTREE":
                 self.add("warning", "git-unavailable", f"cannot verify {evidence_id} revision outside a Git worktree", artifact)
 
@@ -396,6 +485,354 @@ class Auditor:
                     artifact,
                 )
 
+    @staticmethod
+    def _section_body(artifact: Artifact, title: str) -> str:
+        headings = list(re.finditer(r"^##\s+(.+?)\s*$", artifact.body, re.MULTILINE))
+        for index, match in enumerate(headings):
+            if match.group(1).strip() != title:
+                continue
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(artifact.body)
+            return artifact.body[match.end() : end]
+        return ""
+
+    @staticmethod
+    def _headed_blocks(body: str, pattern: re.Pattern[str]) -> Iterable[tuple[str, str]]:
+        for match in pattern.finditer(body):
+            next_heading = re.search(r"^#{2,3}\s+", body[match.end() :], re.MULTILINE)
+            end = match.end() + next_heading.start() if next_heading else len(body)
+            yield match.group(1), body[match.end() : end]
+
+    @staticmethod
+    def _field_map(block: str, names: Sequence[str]) -> dict[str, str]:
+        joined = "|".join(re.escape(name) for name in names)
+        pattern = re.compile(rf"^({joined}):\s*(.*?)\s*$", re.MULTILINE | re.IGNORECASE)
+        return {name.lower(): _clean_field(value) for name, value in pattern.findall(block)}
+
+    def _validate_evidence_base(self, artifact: Artifact) -> None:
+        evidence_base = str(artifact.metadata.get("evidence_base", ""))
+        if not evidence_base:
+            self.add("error", "evidence-base-missing", "missing evidence_base", artifact)
+        elif evidence_base.upper() == "WORKTREE":
+            self.add("warning", "unfrozen-evidence-base", "evidence_base is WORKTREE", artifact)
+        elif self.git and not self._git_object_exists(f"{evidence_base}^{{commit}}"):
+            self.add("error", "evidence-base-invalid", f"evidence_base revision not found: {evidence_base}", artifact)
+
+    def validate_recons(self) -> None:
+        for feature, artifact in self.recons.items():
+            self._validate_sections(artifact, RECON_SECTIONS)
+            status = str(artifact.metadata.get("status", ""))
+            applicability = str(artifact.metadata.get("applicability", ""))
+            if status not in RECON_STATUSES:
+                self.add("error", "recon-status", f"invalid Recon status: {status or '<missing>'}", artifact)
+            if applicability not in RECON_APPLICABILITY:
+                self.add(
+                    "error",
+                    "recon-applicability",
+                    f"invalid Recon applicability: {applicability or '<missing>'}",
+                    artifact,
+                )
+            feature_ref = str(artifact.metadata.get("feature", ""))
+            if not feature_ref:
+                self.add("error", "recon-feature-missing", "Recon front matter is missing feature", artifact)
+            else:
+                feature_path = (feature / feature_ref).resolve()
+                if not feature_path.is_file():
+                    self.add("error", "recon-feature-path", f"Recon feature does not exist: {feature_ref}", artifact)
+            self._validate_evidence_base(artifact)
+            self._validate_evidence(
+                artifact,
+                pattern=RECON_EVIDENCE_HEADING,
+                required_statuses={"ready", "stale"},
+            )
+
+            if status == "ready":
+                expected = str(artifact.metadata.get("content_hash", ""))
+                actual = body_hash(artifact.body)
+                if not expected or expected == "pending":
+                    self.add("error", "recon-unsealed", "ready Recon must have content_hash", artifact)
+                elif expected != actual:
+                    self.add(
+                        "error",
+                        "recon-body-modified",
+                        f"ready Recon hash mismatch (expected {expected}, actual {actual})",
+                        artifact,
+                    )
+                if re.search(r"^Impact:\s*blocking\s*$", artifact.body, re.MULTILINE | re.IGNORECASE):
+                    self.add(
+                        "error",
+                        "recon-blocking-unknown",
+                        "ready Recon cannot retain a blocking Unknown",
+                        artifact,
+                    )
+            elif status == "stale":
+                self.add("warning", "recon-stale", "Recon is explicitly marked stale", artifact)
+
+            evidence_ids = {
+                evidence_id
+                for evidence_id, _ in self._evidence_blocks(artifact, RECON_EVIDENCE_HEADING)
+            }
+            references = set(re.findall(r"\bRE-\d{3,}\b", artifact.body))
+            unknown = references - evidence_ids
+            if unknown:
+                severity = "warning" if status == "draft" else "error"
+                self.add(
+                    severity,
+                    "recon-evidence-reference",
+                    f"Recon references unknown evidence: {', '.join(sorted(unknown))}",
+                    artifact,
+                )
+            self._validate_recon_readiness(artifact)
+
+    def _validate_recon_readiness(self, artifact: Artifact) -> None:
+        status = str(artifact.metadata.get("status", "draft"))
+        severity = "warning" if status == "draft" else "error"
+        required_fields = {
+            "Scope": ("Requested behavior being mapped", "Existing domains and ownership boundaries inspected"),
+            "Closest Existing Precedent": (
+                "Closest observed precedent",
+                "Why it is the current best candidate (`inferred`)",
+                "Competing precedents inspected",
+            ),
+            "Search Coverage": (
+                "Paths, symbols, and terms searched",
+                "Callers, tests, assets, and configuration inspected",
+                "Areas not inspected",
+                "Negative evidence caveat",
+            ),
+        }
+        for section_name, names in required_fields.items():
+            section = self._section_body(artifact, section_name)
+            fields = self._field_map(section, names)
+            for name in names:
+                if not fields.get(name.lower()):
+                    self.add(
+                        severity,
+                        "recon-readiness-field",
+                        f"{section_name} missing {name}",
+                        artifact,
+                    )
+
+        vertical = self._section_body(artifact, "Candidate Canonical Vertical Slice")
+        if "->" not in vertical or not re.search(r"RE-\d{3,}", vertical):
+            self.add(
+                severity,
+                "recon-vertical-slice",
+                "vertical slice must cite RE-* evidence and show entry-to-effect path with ->",
+                artifact,
+            )
+        for section_name, code in (
+            ("Existing Extension Points", "recon-extension-points"),
+            ("Preserved Semantics", "recon-preserved-semantics"),
+            ("Bypass Cost", "recon-bypass-cost"),
+        ):
+            section = self._section_body(artifact, section_name)
+            if not re.search(r"RE-\d{3,}", section) and not re.search(
+                r"^None:\s*\S", section, re.MULTILINE | re.IGNORECASE
+            ):
+                self.add(
+                    severity,
+                    code,
+                    f"{section_name} must cite RE-* evidence or explain None",
+                    artifact,
+                )
+        unknowns = self._section_body(artifact, "Unknowns")
+        if not re.search(r"^###\s+U-\d{3,}\b", unknowns, re.MULTILINE) and not re.search(
+            r"^None:\s*\S", unknowns, re.MULTILINE | re.IGNORECASE
+        ):
+            self.add(severity, "recon-unknowns", "Unknowns must use U-NNN blocks or explain None", artifact)
+        handoff = self._section_body(artifact, "Decision Handoff")
+        if not re.search(r"\bQ-\d{3,}:\s*\S", handoff) and not re.search(
+            r"^None:\s*\S", handoff, re.MULTILINE | re.IGNORECASE
+        ):
+            self.add(
+                severity,
+                "recon-decision-handoff",
+                "Decision Handoff must list Q-NNN or explain None",
+                artifact,
+            )
+
+    def _feature_dir(self, artifact: Artifact) -> Path | None:
+        if artifact.path.parent.name != "decisions":
+            return None
+        feature = artifact.path.parent.parent.resolve()
+        return feature if feature.parent.name == "specs" else None
+
+    def _proposal_applicability(self, feature: Path) -> str | None:
+        proposal = next(
+            (candidate for candidate in (feature / "spec.md", feature / "proposal.md") if candidate.is_file()),
+            None,
+        )
+        if not proposal:
+            return None
+        text = proposal.read_text(encoding="utf-8")
+        match = re.search(
+            r"^#{2,3}\s+System Context\s*$([\s\S]*?)(?=^#{2,3}\s+|\Z)",
+            text,
+            re.MULTILINE,
+        )
+        if not match:
+            return None
+        value = re.search(r"^Applicability:\s*(\S+)\s*$", match.group(1), re.MULTILINE | re.IGNORECASE)
+        return value.group(1).lower() if value else None
+
+    def _validate_decision_recon(self, artifact: Artifact, status: str) -> None:
+        feature = self._feature_dir(artifact)
+        if not feature:
+            return
+        applicability = self._proposal_applicability(feature)
+        severity = "warning" if status == "draft" else "error"
+        recon_ref = str(artifact.metadata.get("recon", ""))
+        recon_hash = str(artifact.metadata.get("recon_hash", ""))
+        if applicability == "greenfield":
+            if recon_ref.lower() not in {"none", "not-applicable"}:
+                self.add(severity, "decision-recon-greenfield", "greenfield Decision must use recon: none", artifact)
+            if recon_hash.lower() not in {"none", "not-applicable"}:
+                self.add(severity, "decision-recon-hash-greenfield", "greenfield Decision must use recon_hash: none", artifact)
+            return
+        if applicability != "brownfield":
+            self.add(severity, "decision-system-context", "Proposal lacks valid System Context applicability", artifact)
+            return
+        if not recon_ref or recon_ref.lower() in {"none", "not-applicable"}:
+            self.add(severity, "decision-recon-missing", "brownfield Decision must reference recon.md", artifact)
+            return
+        recon_path = (artifact.path.parent / recon_ref).resolve()
+        recon = self.recons.get(feature)
+        if not recon or recon.path.resolve() != recon_path:
+            self.add(severity, "decision-recon-path", f"Decision Recon does not resolve to {feature / 'recon.md'}", artifact)
+            return
+        if status in {"proposed", "accepted", "needs-review"}:
+            if str(recon.metadata.get("status")) != "ready":
+                self.add("error", "decision-recon-not-ready", "non-draft Decision requires ready Recon", artifact)
+            actual = body_hash(recon.body)
+            if not recon_hash or recon_hash == "pending":
+                self.add("error", "decision-recon-unsealed", "non-draft Decision must preserve recon_hash", artifact)
+            elif recon_hash != actual:
+                self.add(
+                    "error",
+                    "decision-recon-drift",
+                    f"Decision recon_hash differs from current Recon (expected {recon_hash}, actual {actual})",
+                    artifact,
+                )
+
+    def _validate_constraints(self, artifact: Artifact) -> None:
+        section = self._section_body(artifact, "Constraints")
+        blocks = list(self._headed_blocks(section, CONSTRAINT_HEADING))
+        status = str(artifact.metadata.get("status", "draft"))
+        severity = "warning" if status == "draft" else "error"
+        if not blocks:
+            if not re.search(r"^None:\s*\S", section, re.MULTILINE | re.IGNORECASE):
+                self.add(severity, "constraints-missing", "use C-NNN blocks or an explained None entry", artifact)
+            return
+        evidence_ids = {evidence_id for evidence_id, _ in self._evidence_blocks(artifact)}
+        for constraint_id, block in blocks:
+            fields = self._field_map(block, ("Origin", "Strength", "Evidence", "Constraint"))
+            for required in ("origin", "strength", "evidence", "constraint"):
+                if not fields.get(required):
+                    self.add(severity, "constraint-field", f"{constraint_id} missing {required.title()}", artifact)
+            origin = fields.get("origin", "").lower()
+            strength = fields.get("strength", "").lower()
+            evidence = fields.get("evidence", "")
+            if origin and origin not in CONSTRAINT_ORIGINS:
+                self.add(severity, "constraint-origin", f"{constraint_id} invalid Origin: {origin}", artifact)
+            if strength and strength not in CONSTRAINT_STRENGTHS:
+                self.add(severity, "constraint-strength", f"{constraint_id} invalid Strength: {strength}", artifact)
+            if origin == "agent-proposed" and strength == "hard":
+                self.add("error", "agent-hard-constraint", f"{constraint_id} agent-proposed constraint cannot be hard", artifact)
+            if origin == "repository-invariant" and strength == "hard":
+                refs = set(re.findall(r"E-\d{3,}", evidence))
+                if not refs or refs - evidence_ids:
+                    self.add(
+                        severity,
+                        "repository-constraint-evidence",
+                        f"{constraint_id} hard repository invariant needs local E-* evidence",
+                        artifact,
+                    )
+            if origin == "accepted-decision":
+                refs = set(re.findall(r"D-\d{3,}", evidence))
+                dependencies = set(_as_list(artifact.metadata.get("depends_on")))
+                if not refs or refs - dependencies:
+                    self.add(
+                        severity,
+                        "decision-constraint-dependency",
+                        f"{constraint_id} accepted-decision provenance must appear in depends_on",
+                        artifact,
+                    )
+
+    def _validate_precedent(self, artifact: Artifact) -> None:
+        section = self._section_body(artifact, "Canonical Precedent")
+        status = str(artifact.metadata.get("status", "draft"))
+        severity = "warning" if status == "draft" else "error"
+        fields = self._field_map(
+            section,
+            (
+                "Recon evidence",
+                "Closest existing implementation",
+                "Entry point",
+                "End-to-end execution path",
+                "Extension points inspected",
+                "Semantics provided by this path",
+                "Reuse assessment",
+            ),
+        )
+        for required in (
+            "recon evidence",
+            "closest existing implementation",
+            "entry point",
+            "end-to-end execution path",
+            "extension points inspected",
+            "semantics provided by this path",
+            "reuse assessment",
+        ):
+            if not fields.get(required):
+                self.add(severity, "precedent-field", f"Canonical Precedent missing {required.title()}", artifact)
+        feature = self._feature_dir(artifact)
+        if feature and self._proposal_applicability(feature) == "brownfield":
+            recon = self.recons.get(feature)
+            known = {
+                evidence_id
+                for evidence_id, _ in self._evidence_blocks(recon, RECON_EVIDENCE_HEADING)
+            } if recon else set()
+            refs = set(re.findall(r"RE-\d{3,}", fields.get("recon evidence", "")))
+            if not refs or refs - known:
+                self.add(severity, "precedent-recon-evidence", "Canonical Precedent must cite known RE-* evidence", artifact)
+
+    def _validate_surfaces(self, artifact: Artifact) -> None:
+        section = self._section_body(artifact, "New Surface Area")
+        blocks = list(self._headed_blocks(section, SURFACE_HEADING))
+        status = str(artifact.metadata.get("status", "draft"))
+        severity = "warning" if status == "draft" else "error"
+        if not blocks:
+            if not re.search(r"^None:\s*\S", section, re.MULTILINE | re.IGNORECASE):
+                self.add(severity, "surface-area-missing", "use S-NNN blocks or an explained None entry", artifact)
+            return
+        for surface_id, block in blocks:
+            fields = self._field_map(
+                block,
+                (
+                    "Kind",
+                    "Existing path",
+                    "Why extension is insufficient",
+                    "Shared semantics",
+                    "Divergent semantics",
+                    "Drift prevention",
+                    "Evidence",
+                ),
+            )
+            for required in (
+                "kind",
+                "existing path",
+                "why extension is insufficient",
+                "shared semantics",
+                "divergent semantics",
+                "drift prevention",
+                "evidence",
+            ):
+                if not fields.get(required):
+                    self.add(severity, "surface-field", f"{surface_id} missing {required.title()}", artifact)
+            kind = fields.get("kind", "").lower()
+            if kind and kind not in SURFACE_KINDS:
+                self.add(severity, "surface-kind", f"{surface_id} invalid Kind: {kind}", artifact)
+
     def validate_decisions(self) -> None:
         for artifact in self.decisions.values():
             self._validate_identity(artifact, DECISION_ID)
@@ -410,13 +847,7 @@ class Auditor:
                 proposal_path = (artifact.path.parent / str(proposal)).resolve()
                 if not proposal_path.is_file():
                     self.add("error", "proposal-path-missing", f"proposal does not exist: {proposal}", artifact)
-            evidence_base = str(artifact.metadata.get("evidence_base", ""))
-            if not evidence_base:
-                self.add("error", "evidence-base-missing", "missing evidence_base", artifact)
-            elif evidence_base.upper() == "WORKTREE":
-                self.add("warning", "unfrozen-evidence-base", "evidence_base is WORKTREE", artifact)
-            elif self.git and not self._git_object_exists(f"{evidence_base}^{{commit}}"):
-                self.add("error", "evidence-base-invalid", f"evidence_base revision not found: {evidence_base}", artifact)
+            self._validate_evidence_base(artifact)
 
             if status in {"accepted", "needs-review", "superseded"}:
                 expected = str(artifact.metadata.get("content_hash", ""))
@@ -437,20 +868,27 @@ class Auditor:
                     )
             self._validate_evidence(artifact)
             self._validate_argument_structure(artifact)
+            self._validate_decision_recon(artifact, status)
+            self._validate_constraints(artifact)
+            self._validate_precedent(artifact)
+            self._validate_surfaces(artifact)
 
     def validate_challenges(self) -> None:
         for artifact in self.challenges.values():
             self._validate_identity(artifact, CHALLENGE_ID)
-            self._validate_sections(artifact, CHALLENGE_SECTIONS)
             status = str(artifact.metadata.get("status", ""))
             outcome = str(artifact.metadata.get("outcome", ""))
             target_id = str(artifact.metadata.get("target", ""))
+            if status == "investigating":
+                self._validate_sections(artifact, INVESTIGATING_CHALLENGE_SECTIONS)
+            else:
+                self._validate_sections(artifact, CHALLENGE_SECTIONS)
             if status not in CHALLENGE_STATUSES:
                 self.add("error", "challenge-status", f"invalid Challenge status: {status or '<missing>'}", artifact)
             if outcome not in CHALLENGE_OUTCOMES:
                 self.add("error", "challenge-outcome", f"invalid Challenge outcome: {outcome or '<missing>'}", artifact)
-            if status == "open" and outcome != "pending":
-                self.add("error", "challenge-lifecycle", "open Challenge outcome must be pending", artifact)
+            if status in {"investigating", "open"} and outcome != "pending":
+                self.add("error", "challenge-lifecycle", f"{status} Challenge outcome must be pending", artifact)
             if status == "resolved" and outcome == "pending":
                 self.add("error", "challenge-lifecycle", "resolved Challenge needs a final outcome", artifact)
             target = self.decisions.get(target_id)
@@ -464,8 +902,16 @@ class Auditor:
                         f"{target_id}.challenged_by must include {artifact.id}",
                         artifact,
                     )
-                if status == "open":
-                    self.add("error", "open-challenge", f"unresolved Challenge targets {target_id}", artifact)
+                if status in {"investigating", "open"}:
+                    if status == "investigating":
+                        self.add(
+                            "warning",
+                            "investigating-challenge",
+                            f"implementation is paused for {target_id}",
+                            artifact,
+                        )
+                    else:
+                        self.add("error", "open-challenge", f"unresolved Challenge targets {target_id}", artifact)
                     if str(target.metadata.get("status")) != "needs-review":
                         self.add(
                             "error",
@@ -502,7 +948,10 @@ class Auditor:
                         f"target {target_id} must have status superseded",
                         target,
                     )
-            self._validate_evidence(artifact)
+            self._validate_evidence(
+                artifact,
+                required_statuses={"investigating", "open", "resolved"},
+            )
 
     def validate_relationships(self) -> None:
         for decision_id, artifact in self.decisions.items():
@@ -585,6 +1034,105 @@ class Auditor:
         for missing_id in sorted(required - linked):
             self.add("error", f"{role}-coverage", f"{role} does not link required Decision {missing_id}")
 
+    def _validate_system_context(self, feature: Path, proposal: Path) -> None:
+        if not proposal.is_file():
+            return
+        text = proposal.read_text(encoding="utf-8")
+        context_match = re.search(
+            r"^#{2,3}\s+System Context\s*$([\s\S]*?)(?=^#{2,3}\s+|\Z)",
+            text,
+            re.MULTILINE,
+        )
+        if not context_match:
+            self.add("error", "system-context-missing", "Proposal is missing System Context")
+            return
+        context = context_match.group(1)
+        applicability_match = re.search(
+            r"^Applicability:\s*(\S+)\s*$", context, re.MULTILINE | re.IGNORECASE
+        )
+        applicability = applicability_match.group(1).lower() if applicability_match else ""
+        if applicability not in RECON_APPLICABILITY:
+            self.add(
+                "error",
+                "system-context-applicability",
+                f"invalid or missing Applicability: {applicability or '<missing>'}",
+            )
+            return
+        recon = self.recons.get(feature.resolve())
+        if applicability == "brownfield":
+            link_match = re.search(r"^Recon:\s*\[[^]]+\]\(([^)]+)\)\s*$", context, re.MULTILINE)
+            if not link_match:
+                self.add("error", "recon-link-missing", "brownfield Proposal must link recon.md")
+            else:
+                target = (proposal.parent / unquote(link_match.group(1))).resolve()
+                expected = (feature / "recon.md").resolve()
+                if target != expected or not target.is_file():
+                    self.add("error", "recon-link-target", f"Recon link must resolve to {expected}")
+            if not recon:
+                self.add("error", "recon-missing", "brownfield feature is missing recon.md")
+            elif str(recon.metadata.get("applicability")) != "brownfield":
+                self.add("error", "recon-context-mismatch", "Recon applicability must match Proposal", recon)
+        else:
+            if not re.search(r"^Recon:\s*not-applicable\s*$", context, re.MULTILINE | re.IGNORECASE):
+                self.add("error", "greenfield-recon-marker", "greenfield Proposal must state Recon: not-applicable")
+
+        proposal_content = text.split("## Decision Discovery", 1)[0]
+        for paragraph in re.split(r"\n\s*\n", proposal_content):
+            if NORMATIVE_IMPLEMENTATION.search(paragraph) and not PROVENANCE_ID.search(paragraph):
+                summary = " ".join(paragraph.split())[:140]
+                self.add(
+                    "warning",
+                    "normative-provenance-candidate",
+                    f"normative implementation language lacks UR-/FR-/EC-/D-* provenance: {summary}",
+                )
+
+    def _validate_tasks(self, feature: Path) -> None:
+        tasks = feature / "tasks.md"
+        if not tasks.is_file():
+            return
+        text = tasks.read_text(encoding="utf-8")
+        matches = list(TASK_LINE.finditer(text))
+        blocks: list[tuple[str, str]] = []
+        for index, match in enumerate(matches):
+            end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+            blocks.append((match.group(1), text[match.start() : end]))
+        for index, (task_id, block) in enumerate(blocks):
+            if not re.search(r"\[Risk:\s*high\]", block, re.IGNORECASE):
+                continue
+            if index + 1 >= len(blocks):
+                self.add("error", "verification-adjacency", f"{task_id} has no following verification task")
+                continue
+            verify_id, verify_block = blocks[index + 1]
+            marker = re.search(r"\[Verify:\s*(T\d{3,})\]", verify_block, re.IGNORECASE)
+            if not marker or marker.group(1).upper() != task_id.upper():
+                self.add(
+                    "error",
+                    "verification-adjacency",
+                    f"{task_id} must be immediately followed by [Verify: {task_id}] (found {verify_id})",
+                )
+                continue
+            if not re.search(r"\bFalsifies:\s*\S", verify_block, re.IGNORECASE):
+                self.add("error", "verification-falsifies", f"{verify_id} must state Falsifies")
+            if not re.search(r"\bExpected:\s*\S", verify_block, re.IGNORECASE):
+                self.add("error", "verification-expected", f"{verify_id} must state Expected observation")
+
+    def _validate_plan_recon_hash(self, feature: Path) -> None:
+        plan = feature / "plan.md"
+        if not plan.is_file() or self._proposal_applicability(feature) != "brownfield":
+            return
+        recon = self.recons.get(feature.resolve())
+        if not recon:
+            return
+        match = re.search(
+            r"^Recon hash:\s*`?(sha256:[0-9a-f]{64})`?\s*$",
+            plan.read_text(encoding="utf-8"),
+            re.MULTILINE | re.IGNORECASE,
+        )
+        if not match:
+            self.add("error", "plan-recon-hash", "brownfield Plan must record the Recon hash it used")
+        elif match.group(1) != body_hash(recon.body):
+            self.add("error", "plan-recon-drift", "Plan Recon hash differs from current recon.md")
+
     def validate_traceability(self) -> None:
         feature_dirs: set[Path] = set()
         for artifact in self.decisions.values():
@@ -592,6 +1140,7 @@ class Auditor:
                 feature_dirs.add(artifact.path.parent.parent)
         if self.scope:
             feature_dirs.add(self.scope)
+        feature_dirs.update(self.recons)
         for feature in feature_dirs:
             feature_decisions = {
                 artifact.id: artifact
@@ -620,6 +1169,9 @@ class Auditor:
                 )
             self._validate_document_links(proposal, proposal_required, "proposal")
             self._validate_document_links(feature / "plan.md", plan_required, "plan")
+            self._validate_system_context(feature, proposal)
+            self._validate_tasks(feature)
+            self._validate_plan_recon_hash(feature)
 
     def decision_states(self) -> dict[str, str]:
         states: dict[str, str] = {}
@@ -632,7 +1184,7 @@ class Auditor:
             if any(item.severity == "error" for item in findings):
                 state = "INVALID"
             elif any(
-                str(challenge.metadata.get("status")) == "open"
+                str(challenge.metadata.get("status")) in {"investigating", "open"}
                 for challenge in self.challenges.values()
                 if str(challenge.metadata.get("target")) == decision_id
             ):
@@ -650,6 +1202,7 @@ class Auditor:
 
     def run(self) -> AuditResult:
         self.discover()
+        self.validate_recons()
         self.validate_decisions()
         self.validate_challenges()
         self.validate_relationships()

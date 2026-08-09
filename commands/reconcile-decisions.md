@@ -8,7 +8,9 @@ Reconcile the active feature after implementation, or the scope named by
 `$ARGUMENTS`.
 
 1. Run the deterministic audit first. Preserve its output.
-2. Read every accepted or `needs-review` Decision linked by the Proposal and plan.
+2. Read applicable Recon and every accepted or `needs-review` Decision linked by
+   the Proposal and plan. If Recon changed materially, compare its current hash
+   with each Decision's accepted `recon_hash`.
 3. For each Evidence item, inspect both views:
    - the recorded revision (`git show <revision>:<path>`), representing what the
      decision author saw;
@@ -22,8 +24,9 @@ Reconcile the active feature after implementation, or the scope named by
    Verification section. Evidence existence alone does not prove conformance.
 6. Refresh navigation-only metadata for stale evidence. Do not rewrite the body
    of an accepted Decision to conceal a material change.
-7. If an accepted argument no longer holds, set `status: needs-review` and create
-   a Challenge. If implementation intentionally changed the choice, resolve by
-   superseding it with a new Decision.
+7. If Recon or an accepted argument no longer holds, set `status: needs-review`
+   and create an investigating Challenge immediately. If implementation
+   intentionally changed the choice, resolve by superseding it with a new
+   Decision.
 8. Re-run the audit with `--strict` and report each Decision as VERIFIED, STALE,
    CHALLENGED, or INVALID, with the exact evidence IDs responsible.

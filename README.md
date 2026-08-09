@@ -1,9 +1,10 @@
 # Decispec
 
-> Evidence-backed decisions for spec-driven development.
+> Evidence-backed system understanding and decisions for spec-driven development.
 
 **Decispec** 是一个构建在 GitHub Spec Kit 扩展边界上的 **Evidence-backed Decision
-SDD** 第一版。Proposal 保持简洁；凡是依赖现有系统行为、架构、约束或实现
+SDD**。在修改已有系统时，Agent 必须先用 Recon 证明它理解了最近先例、完整调用链、
+扩展点和隐含语义，才有资格接受技术 Decision。Proposal 保持简洁；凡是依赖现有系统行为、架构、约束或实现
 模式的技术选择，都以内联链接跳转到“一决策一文件”的 Decision Record。
 
 Decision 保存源码证据、候选方案、论证、最强反论证、风险、假设、不确定性与
@@ -12,14 +13,16 @@ Decision 保存源码证据、候选方案、论证、最强反论证、风险�
 
 ## 已实现
 
-- 薄 `decispec` Preset：wrap `specify/plan/tasks/analyze`，并给
+- 薄 `decispec` Preset：wrap `specify/plan/tasks/implement/analyze`，并给
   `spec/plan/tasks` 模板追加 Decision 约束。
-- `decispec` Extension：提供 `decide`、`challenge`、
-  `audit-decisions`、`reconcile-decisions` 四个命令。
-- Decision 与 Challenge 模板：采用 ADR 的一决策一文件形式，以及 QOC 风格的
+- `decispec` Extension：提供 `recon`、`decide`、`challenge`、
+  `audit-decisions`、`reconcile-decisions` 五个命令。
+- Recon、Decision 与 Challenge 模板：Recon 保持描述性；Decision 采用 ADR 的
+  一决策一文件形式和 QOC 风格的
   Question / Options / Criteria / Arguments 结构。
-- 零第三方依赖的 Python validator：确定性检查链接、证据定位、Git revision、
-  accepted body hash、Challenge 与 supersede 双向关系、Proposal/Plan 覆盖。
+- 零第三方依赖的 Python validator：确定性检查 Recon readiness/hash、约束来源、
+  新增表面积、链接、证据定位、Git revision/source drift、accepted body hash、
+  Challenge/supersede 双向关系、Proposal/Plan 覆盖和相邻 falsification tasks。
 - 可运行示例和单元测试。
 
 当前 Spec Kit 核心固定使用 `specs/<feature>/spec.md` 作为 specification 输入，
@@ -75,6 +78,7 @@ shell 里寻找一个名为 `speckit.specify` 的可执行文件。
 |------------------|--------------|--------------------------|
 | `speckit.specify` | `$speckit-specify` | `/speckit.specify` |
 | `speckit.plan` | `$speckit-plan` | `/speckit.plan` |
+| `speckit.decispec.recon` | `$speckit-decispec-recon` | `/speckit.decispec.recon` |
 | `speckit.decispec.decide` | `$speckit-decispec-decide` | `/speckit.decispec.decide` |
 
 后文优先使用 `/speckit.*` 表示逻辑命令。使用 Codex 时，把它理解为对应的
@@ -140,8 +144,8 @@ specify preset add --dev /absolute/path/to/decispec/preset --priority 5
 
 | 组件 | 作用 | 为什么不合成一个大组件 |
 |------|------|------------------------|
-| `decispec` Preset | 增强核心 specify/plan/tasks/analyze 的提示和模板 | Preset 适合改变已有流程 |
-| `decispec` Extension | 新增 decide/challenge/audit/reconcile 命令和 validator | Extension 适合增加新能力与 gate |
+| `decispec` Preset | 增强核心 specify/plan/tasks/implement/analyze 的提示和模板 | Preset 适合改变已有流程 |
+| `decispec` Extension | 新增 recon/decide/challenge/audit/reconcile 命令和 validator | Extension 适合增加新能力与 gate |
 
 确认命令和模板已注册：
 
@@ -204,7 +208,23 @@ specs/001-batch-operations/
 验收”，并在依赖现有系统的技术选择旁放置 Decision link。它不应塞入几页架构
 争论。
 
-#### 6.3 调查并建立 Decision
+#### 6.3 先做 System Reconnaissance
+
+对于修改或集成现有系统的 brownfield feature：
+
+```text
+/speckit.decispec.recon
+```
+
+它创建 `specs/<feature>/recon.md`，只记录 Observed、Inferred 和 Unknown，不选择
+实现方案。Recon 必须识别最近工作先例、从入口到最终副作用的垂直链路、扩展点、
+保留语义、绕过成本和搜索盲区。没有 blocking Unknown 并完成 hash 后才能标成
+`ready`。
+
+Greenfield feature 在 Proposal 的 System Context 中显式写
+`Recon: not-applicable`，不能通过省略字段默默跳过。
+
+#### 6.4 调查并建立 Decision
 
 Preset 会要求 Agent 在 specification 阶段发现候选决策。也可以显式执行：
 
@@ -230,7 +250,7 @@ Batch operations reuse the existing executor
 如果一句话只描述用户需求，通常不需要 Decision。如果它使用“现有系统就是这样”
 来排除另一个合理实现，就需要 Decision 和源码证据。
 
-#### 6.4 在 planning 前审计
+#### 6.5 在 planning 前审计
 
 ```text
 /speckit.decispec.audit-decisions \
@@ -247,7 +267,7 @@ python3 .specify/extensions/decispec/scripts/decispec.py \
 先修复 error。草稿期可以带着明确的 warning 继续调查，但进入实现 gate 前应使用
 `--strict` 清零 warning。
 
-#### 6.5 生成 Plan
+#### 6.6 生成 Plan
 
 ```text
 /speckit.plan
@@ -257,7 +277,7 @@ Plan 负责把 Proposal 与 accepted Decision 变成实现结构、接口、验�
 处理。它必须引用所有相关 Decision。若 planning 阶段发现原决策可能错误，应先
 创建 Challenge，不能在 `plan.md` 里静默换方案。
 
-#### 6.6 生成 Tasks 并做跨 artifact 检查
+#### 6.7 生成 Tasks 并做跨 artifact 检查
 
 ```text
 /speckit.tasks
@@ -265,25 +285,33 @@ Plan 负责把 Proposal 与 accepted Decision 变成实现结构、接口、验�
 ```
 
 Tasks 把 Plan 拆成可执行工作；实现或验证某项既定选择的 task 应携带对应
-`[D-NNN]`。Analyze 同时检查 Proposal、Decision、Plan 和 Tasks 是否互相矛盾，
+`[D-NNN]`。高风险集成 task 标记 `[Risk: high]`，下一项必须是
+`[Verify: Txxx]`，并写明 `Falsifies:` 和 `Expected:`。Analyze 同时检查
+Recon、Proposal、Decision、Plan 和 Tasks 是否互相矛盾，
 并进行 validator 无法完成的语义检查，例如“这句话是不是漏掉了一个 Decision”。
 
-#### 6.7 实现与对账
+#### 6.8 Guarded Implementation 与对账
 
 ```text
 /speckit.implement
-/speckit.decispec.reconcile-decisions
 ```
 
-Reconcile 会重新查看 Decision 记录的 revision 与当前 working tree，把证据标记为
+Implement wrapper 把实现阶段视为 evidence-producing phase。如果新读到的代码或运行
+结果推翻证据、暴露更近先例或未论证的 parallel path，它会暂停受影响 task，先建立
+`status: investigating` 的轻量 Challenge。最终 mandatory hook 执行 Reconcile，重新
+查看 Decision 记录的 revision 与当前 working tree，把证据标记为
 `verified`、`stale`、`contradicted` 或 `missing`。如果实现证明原决策不成立，应
 创建 Challenge 或 replacement Decision，而不是回头改写历史论证。
+
+需要单独复查时仍可手工执行 `/speckit.decispec.reconcile-decisions`；正常
+`speckit.implement` 流程不应重复调用。
 
 最终目录通常是：
 
 ```text
 specs/001-batch-operations/
 ├── spec.md                 # Proposal：需求、边界、验收、Decision links
+├── recon.md                # 描述性的现有系统地图和证据快照
 ├── decisions/
 │   └── D-001-use-existing-executor.md
 ├── challenges/            # 只有发生正式挑战时才有内容
@@ -296,9 +324,10 @@ specs/001-batch-operations/
 一个 feature 至少满足下面条件后才应完成：
 
 - Proposal 中依赖现有系统的技术选择都有可解析的 Decision link；
+- brownfield feature 的 Recon 为 ready，没有 blocking Unknown；
 - accepted Decision 的 Evidence 已冻结到 Git revision，body hash 有效；
 - Plan 与 Tasks 没有绕过或违反 accepted Decision；
-- 没有 open Challenge；
+- 没有 investigating/open Challenge；
 - implementation reconciliation 没有 unresolved stale/contradicted/missing；
 - `audit --strict` 返回 0，项目测试通过。
 
@@ -383,10 +412,12 @@ Decision。
 
 ```text
 Intent
-  -> Proposal (spec.md + inline D-* links)
+  -> Proposal draft + System Context
+  -> Recon (brownfield system map)
   -> Decision discovery / investigation
   -> adversarial audit
-  -> Plan -> Tasks -> Implementation
+  -> Plan -> Tasks -> Guarded Implementation
+  -> investigating Challenge when new evidence contradicts a Decision
   -> Decision/code reconciliation
 ```
 
@@ -401,6 +432,7 @@ Intent
 ```text
 specs/004-feature/
 ├── spec.md
+├── recon.md
 ├── decisions/
 │   └── D-001-use-existing-subsystem.md
 ├── challenges/
@@ -433,7 +465,7 @@ D-009 --supersedes-----> D-004
 
 ## Evidence 规则
 
-每条 `E-*` / `EC-*` 至少包含：
+每条 `RE-*` / `E-*` / `EC-*` observed evidence 至少包含：
 
 ```text
 Type: observed | inferred | assumed
@@ -478,12 +510,19 @@ python3 .specify/extensions/decispec/scripts/decispec.py \
 `2` 表示 CLI 参数/路径错误。校验范围包括：
 
 - `[D-NNN](path)` 是否存在且指向声明相同 ID 的文件；
+- System Context 是否明确 brownfield/greenfield，brownfield Recon 是否 ready、
+  sealed、无 blocking Unknown，并与 Decision/Plan hash 一致；
 - accepted/`needs-review` Decision 是否被 Proposal 和 Plan 覆盖；
-- Decision/Challenge 所需章节、至少两个 Option、Rationale 的 evidence 引用；
+- Decision/Challenge 所需章节、Canonical Precedent、New Surface Area、结构化
+  Constraint、至少两个 Option、Rationale 的 evidence 引用；
 - evidence 的 type/path/symbol/lines/revision/claim 与历史 Git object；
+- evidence source 从记录 revision 到 working tree 的候选漂移；
 - accepted Decision body hash；
 - `challenged_by`、`target`、`supersedes`、`superseded_by` 的双向一致性；
-- open Challenge、contradicted/missing evidence 和非法 lifecycle。
+- investigating/open Challenge、contradicted/missing evidence 和非法 lifecycle；
+- `[Risk: high]` task 后是否紧邻带 `Falsifies:`/`Expected:` 的
+  `[Verify: Txxx]` task；
+- Proposal 中无 UR/FR/EC/D provenance 的实现型规范语言候选。
 
 Validator **不会**谎称它能理解自然语言。Proposal 是否漏掉了一个“隐藏在普通描述
 里的技术决策”，仍由 `/speckit.specify` 与 `/speckit.analyze` 做语义审计；程序只
@@ -497,10 +536,26 @@ python3 scripts/decispec.py audit \
   --root examples/basic --spec specs/001-batch-operations
 ```
 
-示例故意使用 `WORKTREE` 展示草稿期行为，所以非 strict audit 有两个 warning。
+示例故意让 Recon 与 Decision 使用 `WORKTREE` 展示草稿期行为，所以非 strict audit
+有四个 warning。
 真实项目的 accepted Decision 应使用 commit revision，并在 CI 使用 `--strict`。
 
-## 第一版边界
+## Harness regression eval
+
+`evals/elemental-weapon/` 提供一个最小 brownfield 武器系统，其中已有
+`Rifle -> RangedWeapon -> TargetData -> native/Blueprint callback` 和 Pickup
+链路。只把需求交给 Agent，完成后运行：
+
+```bash
+python3 evals/elemental-weapon/grader.py /path/to/completed/fixture
+```
+
+Grader 检查 precedent/vertical-slice/extension-point 发现、TargetData 与 Pickup
+复用、已知 parallel-path smell，以及 Tasks 的相邻 falsification。对比裸模型、
+Spec Kit、无 Recon 的 Decispec 与完整 Decispec 时，应固定模型版本、权限、预算和
+起始 revision，并保留多次运行结果，避免用一次偶然成功评价 Harness。
+
+## 当前边界
 
 - 没有加入 Mneme；结构化 Decision 已为后续 constraint compiler 保留输入面。
 - 没有做向量检索或 Log4brains UI；普通 Markdown 与 Git 历史是唯一真相源。

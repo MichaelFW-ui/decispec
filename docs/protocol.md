@@ -7,18 +7,49 @@ claims to independently reviewable Decision Records.
 ## Artifact lifecycle
 
 ```text
-Intent -> Proposal -> Decision discovery -> Investigation -> Audit
-       -> Plan -> Tasks -> Implementation -> Reconciliation
+Intent -> Proposal draft -> System Reconnaissance -> Decision discovery
+       -> Investigation -> Audit -> Plan -> Tasks
+       -> Guarded Implementation -> Reconciliation
 ```
 
 Feature-local records live in `specs/<feature>/decisions/`. A stable constraint
 that governs multiple features may be promoted to `docs/decisions/`; the old
 record should link to the promoted or replacement record rather than disappear.
 
-Decision statuses are `draft`, `proposed`, `accepted`, `needs-review`,
-`superseded`, or `rejected`. Challenge statuses are `open` and `resolved`.
+Recon statuses are `draft`, `ready`, and `stale`. Decision statuses are `draft`,
+`proposed`, `accepted`, `needs-review`, `superseded`, or `rejected`. Challenge
+statuses are `investigating`, `open`, and `resolved`.
 Resolved Challenge outcomes are `upheld`, `amended`, `superseded`, or
 `withdrawn`.
+
+## Artifact roles
+
+- Recon is descriptive and refreshable. It records `observed` facts,
+  evidence-backed `inferred` system meaning, and explicit Unknowns. It cannot
+  select the implementation.
+- A Decision is normative and sealed when accepted. It selects one option under a
+  specific Recon and evidence snapshot.
+- Plan and Tasks operationalize accepted Decisions. They do not silently create
+  new architecture.
+- Challenge is the only route for changing a settled call. Reconciliation checks
+  implementation and current evidence against the accepted record.
+
+## Decision eligibility for brownfield work
+
+A Proposal declares its System Context as `brownfield` or `greenfield`.
+Brownfield work requires `recon.md` before a non-draft Decision. Recon becomes
+`ready` only when:
+
+1. The closest working precedents and competing candidates were inspected.
+2. The best candidate is traced from entry point to final side effect.
+3. Existing extension points and framework-owned semantics are recorded.
+4. Plausible bypass costs and search coverage are visible.
+5. No Unknown with `Impact: blocking` remains.
+6. Evidence uses repository path, symbol, lines, revision, and a narrow claim.
+
+Calling a precedent canonical is an inferred conclusion, not an observed fact.
+The Decision records the Recon body hash it used; Recon drift therefore reopens
+the eligibility question instead of silently changing the accepted basis.
 
 ## Decision discovery rule
 
@@ -64,6 +95,38 @@ An accepted Decision is a settled call. To reverse it:
 
 The body hash makes unnoticed edits to accepted argumentation detectable while
 leaving relationship fields in front matter free to evolve.
+
+An implementation discovery may first create an `investigating` Challenge. This
+low-cost state requires only the target, contradictory evidence, affected tasks,
+and why work paused. It blocks strict completion but does not require the full
+rebuttal before the Agent stops unsafe work. Promotion to `open` requires the
+complete Challenge argument.
+
+## Constraint provenance and architectural surface
+
+Each constraint records `Origin`, `Strength`, `Evidence`, and the constraint
+itself. Origins are user requirement, external contract, constitution/policy,
+repository invariant, accepted Decision, or agent proposal. An agent proposal can
+never be hard without a separate Decision. A repository pattern is not a hard
+constraint unless evidence shows that violating it breaks behavior or a contract.
+
+Every new manager, service, subsystem, component, pipeline, targeting/query,
+input, pickup, or replication/network path is a reviewable surface. The Decision
+records the existing path, why extension is insufficient, shared and divergent
+semantics, and drift prevention. Parallel paths are permitted, but never free.
+
+## Implementation as evidence
+
+Accepted Decisions bind implementation under the evidence available when they
+were accepted. Implementation produces new source and runtime evidence. A closer
+precedent, contradiction, falsified assumption, unjustified parallel path, invalid
+constraint, lost framework semantic, or failed conformance probe pauses the
+affected task and opens an investigating Challenge.
+
+High-risk integration tasks use `[Risk: high]` and are immediately followed by a
+`[Verify: Txxx]` task that states `Falsifies:` and `Expected:`. The goal is to
+disprove a bad architecture at the cheapest executable boundary, not merely show
+that the happy path runs.
 
 ## What is intentionally not recorded
 

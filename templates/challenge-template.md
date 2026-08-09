@@ -8,6 +8,10 @@ replacement: none
 
 # C-XXX: Challenge title
 
+Use this full template after an investigating Challenge has enough evidence for
+formal assessment. For a low-cost implementation pause, start from
+`challenge-stub-template.md` instead.
+
 ## Challenge
 
 State exactly which settled call may now be wrong and why the challenge is being

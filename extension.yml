@@ -3,8 +3,8 @@ schema_version: "1.0"
 extension:
   id: "decispec"
   name: "Decispec"
-  version: "0.1.0"
-  description: "Evidence-backed decision records, challenges, reconciliation, and deterministic SDD traceability audits."
+  version: "0.2.0"
+  description: "Evidence-backed system reconnaissance, decision records, implementation challenges, reconciliation, and deterministic SDD traceability audits."
   author: "Decispec contributors"
   repository: "https://github.com/MichaelFW-ui/decispec"
   license: "MIT"
@@ -14,9 +14,13 @@ requires:
   commands:
     - "speckit.specify"
     - "speckit.plan"
+    - "speckit.implement"
 
 provides:
   commands:
+    - name: "speckit.decispec.recon"
+      file: "commands/recon.md"
+      description: "Map the existing system and establish decision readiness before choosing an implementation"
     - name: "speckit.decispec.decide"
       file: "commands/decide.md"
       description: "Investigate and record an evidence-backed technical decision"
@@ -39,8 +43,7 @@ hooks:
   after_implement:
     command: "speckit.decispec.reconcile-decisions"
     priority: 10
-    optional: true
-    prompt: "Reconcile implementation and source evidence with accepted decisions?"
+    optional: false
     description: "Detect decision/code drift after implementation"
 
 tags:

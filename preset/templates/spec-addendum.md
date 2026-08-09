@@ -1,5 +1,16 @@
 ## Decision Discovery *(mandatory)*
 
+### System Context
+
+Applicability: brownfield | greenfield
+
+Recon: [System Reconnaissance](./recon.md) | not-applicable
+
+Rationale:
+
+Brownfield means the change extends, integrates with, replaces, or depends on an
+existing execution path. It requires ready Recon before technical Decisions.
+
 Treat this specification as the feature **Proposal**. Every technical choice that
 depends on existing code, architecture, behavior, constraints, ownership, or an
 established implementation pattern MUST be an inline Markdown link to one
