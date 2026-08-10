@@ -20,6 +20,45 @@ Decision statuses are `draft`, `proposed`, `accepted`, `needs-review`,
 Resolved Challenge outcomes are `upheld`, `amended`, `superseded`, or
 `withdrawn`.
 
+## Human Directives and Objections
+
+A Human Directive (`U-NNN`) records an explicit human-owned instruction or
+constraint whose authority is above an ordinary technical Decision. Directives
+may be feature-local under `specs/<feature>/directives/` or project-wide under
+`docs/directives/`.
+
+Directive statuses are `draft`, `active`, `amended`, `superseded`, and `retired`.
+The front matter must declare `authority: human`. Agents may update relationship
+metadata such as `objected_by`, but an agent must not silently rewrite an active
+Directive or grant itself an exception.
+
+An Objection (`O-NNN`) is the formal mechanism for reporting that current
+evidence, architecture, behavior, or constraints materially conflict with a
+Human Directive. Objections live in `specs/<feature>/objections/` or
+`docs/objections/`.
+
+Objection statuses are `draft`, `open`, `investigating`, `ready-for-ruling`,
+`resolved`, and `withdrawn`. Final dispositions are `upheld`, `amended`,
+`exception-granted`, `superseded`, `remanded`, or `withdrawn`; unresolved
+Objections use `pending`.
+
+An Objection must identify the invalidated assumption, provide evidence, present
+credible directive-preserving alternatives, request the narrowest necessary
+ruling, and steelman the directive. `risk_tier: sovereign` means implementation
+in the affected scope remains blocked until the Objection is resolved by an
+explicit human ruling. Agents may investigate and recommend; they may not
+fabricate `ruling_ref` or treat agent consensus as human approval.
+
+### Challenge versus Objection
+
+- A **Challenge** contests an accepted technical Decision. It may result in a
+  replacement Decision under the normal Decision lifecycle.
+- An **Objection** contests the applicability or safety of a higher-authority
+  Human Directive. Only a human ruling may amend, supersede, or grant an
+  exception to that authority.
+
+This distinction preserves both useful agent dissent and human sovereignty.
+
 ## Decision discovery rule
 
 A claim needs a Decision link when all of these are true:
@@ -65,9 +104,12 @@ An accepted Decision is a settled call. To reverse it:
 The body hash makes unnoticed edits to accepted argumentation detectable while
 leaving relationship fields in front matter free to evolve.
 
+The same principle applies one level higher to Human Directives: changed facts
+may justify an Objection, but they do not authorize silent disobedience.
+
 ## What is intentionally not recorded
 
 Do not store private chain-of-thought, token-by-token deliberation, or an
 exploration diary. Preserve the reviewable argument: question, evidence,
 constraints, options, rationale, counterargument, response, assumptions,
-uncertainties, risks, and revisit conditions.
+uncertainties, risks, revisit conditions, objections, and human rulings.
